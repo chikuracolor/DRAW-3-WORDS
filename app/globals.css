@@ -113,4 +113,8 @@ button:disabled { opacity:.45; cursor:not-allowed; }
   .canvas-toolbar { align-items:flex-start; }
   .tool-group { justify-content:flex-start; }
 }
-\n.active-tool { background: var(--pink) !important; color: #fff; border-color: var(--line) !important; }\n
+.active-tool {
+  background: var(--pink) !important;
+  color: #fff;
+  border-color: var(--line) !important;
+}
