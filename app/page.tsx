@@ -1,11 +1,9 @@
- "use client";
-
-import { useEffect, useMemo, useRef, useState } from "react";
-
-type WordSet = { noun: string; adj: string; verb: string };
-type RecordItem = { id: string; words: WordSet; image: string; earned: number; secondsUsed: number; createdAt: number };
-type SavedActive = { words: WordSet; startedAt: number; deadline: number; extended: boolean; image?: string };
-
+"use client";
+import { useEffect, useRef, useState } from "react";
+import React from "react";
+type WordSet={noun:string;adj:string;verb:string};
+type RecordItem={id:string;words:WordSet;image:string;earned:number;secondsUsed:number;createdAt:number;status?:"完成"|"時間到"|"跳過"};
+type SavedActive={words:WordSet;startedAt:number;deadline:number;extended:boolean;image?:string;skipped?:string[]};
 const WORDS = {
   noun: [
     "貓咪","狗狗","兔子","倉鼠","恐龍","鯨魚","章魚","金魚","企鵝","長頸鹿",
@@ -38,287 +36,40 @@ const WORDS = {
     "融化","結冰","生長","膨脹","縮小","分裂","融合","旋轉跳躍","翻跟斗","倒著走",
     "裝睡","發呆","打坐","冥想","跳探戈","煎蛋","吃拉麵","喝珍奶","打電動比賽","放聲大哭"
   ]
-};
-
-const COLORS = [
-  { name: "黑色", value: "#171717" }, { name: "紅色", value: "#e53935" },
-  { name: "橘色", value: "#fb8c00" }, { name: "黃色", value: "#fdd835" },
-  { name: "綠色", value: "#43a047" }, { name: "青色", value: "#00acc1" },
-  { name: "藍色", value: "#1e88e5" }, { name: "紫色", value: "#8e24aa" },
-  { name: "粉紅", value: "#ec407a" }, { name: "棕色", value: "#795548" },
-  { name: "灰色", value: "#757575" }, { name: "薄荷", value: "#80cbc4" }
-];
-
-const STORE_KEY = "draw3words_v1";
-const pick = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
-const newWords = (): WordSet => {
-  const noun = pick(WORDS.noun);
-  const adj = pick(WORDS.adj);
-  const verb = pick(WORDS.verb);
-  return { noun, adj, verb };
-};
-
-function PixelButton({ children, onClick, disabled = false, secondary = false }: {
-  children: React.ReactNode; onClick: () => void; disabled?: boolean; secondary?: boolean;
-}) {
-  return <button onClick={onClick} disabled={disabled} className={`pixel-button ${secondary ? "secondary" : ""}`}>{children}</button>;
-}
-
-export default function Home() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const drawing = useRef(false);
-  const last = useRef<{x:number;y:number}|null>(null);
-  const undoStack = useRef<string[]>([]);
-  const redoStack = useRef<string[]>([]);
-  const [screen, setScreen] = useState<"home"|"game"|"shop"|"gallery"|"result">("home");
-  const [coins, setCoins] = useState(0);
-  const [unlocked, setUnlocked] = useState<string[]>(["#171717"]);
-  const [eraser, setEraser] = useState(false);
-  const [brush, setBrush] = useState(5);
-  const [color, setColor] = useState("#171717");
-  const [words, setWords] = useState<WordSet>({ noun: "", adj: "", verb: "" });
-  const [deadline, setDeadline] = useState(0);
-  const [startedAt, setStartedAt] = useState(0);
-  const [now, setNow] = useState(Date.now());
-  const [extended, setExtended] = useState(false);
-  const [records, setRecords] = useState<RecordItem[]>([]);
-  const [result, setResult] = useState<RecordItem|null>(null);
-  const [toast, setToast] = useState("");
-  const [playerName, setPlayerName] = useState("匿名畫家");
-  const [hydrated, setHydrated] = useState(false);
-  const [restoreImage, setRestoreImage] = useState("");
-  const [eraseMode, setEraseMode] = useState(false);
-  const finishing = useRef(false);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORE_KEY);
-      if (saved) {
-        const data = JSON.parse(saved);
-        setCoins(data.coins ?? 0); setUnlocked(data.unlocked ?? ["#171717"]);
-        setEraser(data.eraser ?? false); setRecords(data.records ?? []);
-        setPlayerName(data.playerName ?? "匿名畫家");
-        if (data.active && data.active.deadline > Date.now()) {
-          setWords(data.active.words); setDeadline(data.active.deadline); setStartedAt(data.active.startedAt);
-          setExtended(data.active.extended ?? false); setRestoreImage(data.active.image ?? ""); setScreen("game");
-        }
-      }
-    } catch { /* ignore damaged local prototype data */ }
-    setHydrated(true);
-  }, []);
-
-  useEffect(() => {
-    if (!restoreImage || screen !== "game") return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-    const image = new Image();
-    image.onload = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(image, 0, 0, canvas.width, canvas.height); };
-    image.src = restoreImage;
-    setRestoreImage("");
-  }, [restoreImage, screen]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    const saved: { coins:number; unlocked:string[]; eraser:boolean; records:RecordItem[]; playerName:string; active?:SavedActive } = { coins, unlocked, eraser, records, playerName };
-    if (screen === "game" && startedAt && deadline) {
-      saved.active = { words, startedAt, deadline, extended, image: canvasRef.current?.toDataURL("image/png") };
-    }
-    localStorage.setItem(STORE_KEY, JSON.stringify(saved));
-  }, [coins, unlocked, eraser, records, playerName, screen, words, startedAt, deadline, extended, hydrated]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  // Persist the live canvas snapshot periodically so a refresh does not erase drawing progress.
-  useEffect(() => {
-    if (screen !== "game" || !startedAt || !deadline || !hydrated) return;
-    const id = window.setInterval(() => {
-      const canvas = canvasRef.current;
-      const raw = localStorage.getItem(STORE_KEY);
-      let data: Record<string, unknown> = {};
-      try { data = raw ? JSON.parse(raw) : {}; } catch { /* recover with a fresh object */ }
-      data.active = { words, startedAt, deadline, extended, image: canvas?.toDataURL("image/png") ?? "" };
-      localStorage.setItem(STORE_KEY, JSON.stringify(data));
-    }, 2000);
-    return () => window.clearInterval(id);
-  }, [screen, startedAt, deadline, words, extended, hydrated]);
-
-  useEffect(() => {
-    if (screen === "game" && deadline && now >= deadline) finishRound(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [now, screen, deadline]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(""), 2200);
-    return () => window.clearTimeout(id);
-  }, [toast]);
-
-  const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
-  const elapsed = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
-  const revealed = [elapsed >= 60, elapsed >= 120, elapsed >= 180];
-  const formatTime = (s: number) => `${Math.floor(s/60).toString().padStart(2,"0")}:${(s%60).toString().padStart(2,"0")}`;
-
-  const saveCanvasState = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    undoStack.current.push(canvas.toDataURL());
-    if (undoStack.current.length > 30) undoStack.current.shift();
-    redoStack.current = [];
-  };
-
-  const clearCanvas = () => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-    saveCanvasState(); ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0,canvas.width,canvas.height);
-  };
-
-  const startRound = () => {
-    finishing.current = false;
-    const canvas = canvasRef.current;
-    const w = newWords();
-    const start = Date.now();
-    setWords(w); setStartedAt(start); setDeadline(start + 240000); setExtended(false);
-    undoStack.current = []; redoStack.current = [];
-    setScreen("game");
-    requestAnimationFrame(() => {
-      const c = canvasRef.current; const ctx = c?.getContext("2d");
-      if (c && ctx) { ctx.fillStyle = "#fff"; ctx.fillRect(0,0,c.width,c.height); }
-    });
-    localStorage.setItem(STORE_KEY, JSON.stringify({ coins, unlocked, eraser, records, playerName, active: { words:w, startedAt:start, deadline:start+240000, extended:false } }));
-  };
-
-  const finishRound = (completed: boolean) => {
-    if (screen !== "game" || finishing.current) return;
-    finishing.current = true;
-    const canvas = canvasRef.current;
-    const image = canvas?.toDataURL("image/png") ?? "";
-    const timeLeft = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-    const earned = completed
-      ? (timeLeft >= 30 ? 20 : timeLeft >= 10 ? 15 : 10)
-      : 10;
-    const item: RecordItem = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2,7)}`,
-      words, image, earned, secondsUsed: Math.max(0, Math.floor((Date.now()-startedAt)/1000)),
-      createdAt: Date.now()
-    };
-    setCoins(v => v + earned); setRecords(v => [item, ...v]); setResult(item); setScreen("result");
-    localStorage.setItem(STORE_KEY, JSON.stringify({ coins: coins + earned, unlocked, eraser, records: [item, ...records], playerName }));
-  };
-
-  const buyTime = () => {
-    if (screen !== "game") { setToast("請先開始挑戰，再購買延長時間。"); return; }
-    if (coins < 20) { setToast("Coins 不足！完成作品可以獲得 Coins。"); return; }
-    if (extended) { setToast("本回合已購買過延長時間。"); return; }
-    const nextDeadline = deadline + 60000;
-    setCoins(v => v - 20); setDeadline(nextDeadline); setExtended(true);
-    localStorage.setItem(STORE_KEY, JSON.stringify({ coins: coins - 20, unlocked, eraser, records, playerName, active: { words, startedAt, deadline: nextDeadline, extended: true } }));
-    setToast("已延長 60 秒！");
-  };
-
-  const buyColor = (value: string) => {
-    if (unlocked.includes(value)) { setColor(value); return; }
-    if (coins < 5) { setToast("Coins 不足！"); return; }
-    setCoins(v => v - 5); setUnlocked(v => [...v, value]); setColor(value); setToast("顏料解鎖成功！");
-  };
-  const buyEraser = () => {
-    if (eraser) return;
-    if (coins < 10) { setToast("Coins 不足！"); return; }
-    setCoins(v => v - 10); setEraser(true); setToast("橡皮擦已永久解鎖！");
-  };
-
-  const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return { x: (e.clientX - rect.left) * e.currentTarget.width / rect.width, y: (e.clientY - rect.top) * e.currentTarget.height / rect.height };
-  };
-  const pointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (screen !== "game") return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    saveCanvasState(); drawing.current = true; last.current = point(e);
-  };
-  const pointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing.current || !last.current) return;
-    const canvas = canvasRef.current; const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-    const p = point(e);
-    ctx.beginPath(); ctx.moveTo(last.current.x,last.current.y); ctx.lineTo(p.x,p.y);
-    ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = brush;
-    ctx.strokeStyle = eraseMode && eraser ? "#ffffff" : color;
-    ctx.stroke(); last.current = p;
-  };
-  const pointerUp = () => { drawing.current = false; last.current = null; };
-
-  const undo = () => {
-    const canvas = canvasRef.current; const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx || !undoStack.current.length) return;
-    redoStack.current.push(canvas.toDataURL());
-    const img = new Image(); img.onload = () => { ctx.clearRect(0,0,canvas.width,canvas.height); ctx.drawImage(img,0,0); };
-    img.src = undoStack.current.pop()!;
-  };
-  const redo = () => {
-    const canvas = canvasRef.current; const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx || !redoStack.current.length) return;
-    undoStack.current.push(canvas.toDataURL());
-    const img = new Image(); img.onload = () => { ctx.clearRect(0,0,canvas.width,canvas.height); ctx.drawImage(img,0,0); };
-    img.src = redoStack.current.pop()!;
-  };
-  const download = (item: RecordItem|null) => {
-    if (!item?.image) return;
-    const a = document.createElement("a"); a.href = item.image; a.download = "draw-3-words.png"; a.click();
-  };
-
-  return (
-    <main className="page-shell">
-      <div className="scanlines" />
-      <header className="topbar">
-        <button className="brand" onClick={() => setScreen("home")} aria-label="回首頁"><span className="brand-icon">D3</span><span>DRAW 3 WORDS</span></button>
-        <div className="top-actions"><span className="coin-pill">◆ {coins} COINS</span><button onClick={() => setScreen("shop")}>商店</button><button onClick={() => setScreen("gallery")}>作品集</button></div>
-      </header>
-
-      {screen === "home" && <section className="hero panel">
-        <div className="pixel-star">✦</div><p className="eyebrow">A TINY DRAWING CHALLENGE</p>
-        <h1>三詞繪畫<br/><span>挑戰！</span></h1>
-        <p className="hero-copy">抽出三個意想不到的詞，<br/>用你的想像力把它們畫在一起。</p>
-        <div className="rule-strip"><span>01 名詞</span><b>＋</b><span>02 形容詞</span><b>＋</b><span>03 動詞</span></div>
-        <PixelButton onClick={startRound}>▶ 開始挑戰</PixelButton>
-        <div className="home-links"><button onClick={() => setScreen("shop")}>[ 商店 ]</button><button onClick={() => setScreen("gallery")}>[ 我的作品 ]</button></div>
-        <p className="tiny-note">每回合 4 分鐘・完成即可獲得 Coins</p>
-      </section>}
-
-      {screen === "game" && <section className="game-layout">
-        <div className="game-heading"><div><p className="eyebrow">ROUND IN PROGRESS</p><h2>把三個詞畫出來！</h2></div><div className={`timer ${remaining <= 30 ? "urgent" : ""}`}>{formatTime(remaining)}</div></div>
-        <div className="word-row">
-          <div className={`word-card ${revealed[0] ? "revealed" : ""}`}><small>01 / 名詞</small><strong>{revealed[0] ? words.noun : "？？？"}</strong></div>
-          <div className={`word-card ${revealed[1] ? "revealed" : ""}`}><small>02 / 形容詞</small><strong>{revealed[1] ? words.adj : "？？？"}</strong></div>
-          <div className={`word-card ${revealed[2] ? "revealed" : ""}`}><small>03 / 動詞</small><strong>{revealed[2] ? words.verb : "？？？"}</strong></div>
-        </div>
-        <div className="canvas-panel">
-          <div className="canvas-toolbar"><div className="tool-group"><label>筆刷 <input type="range" min="1" max="28" value={brush} onChange={e=>setBrush(Number(e.target.value))}/><b>{brush}px</b></label><button onClick={undo}>↶ 復原</button><button onClick={redo}>↷ 重做</button><button onClick={()=>{if(confirm("確定要清空畫布嗎？")) clearCanvas();}}>清空</button>{eraser && <button className={eraseMode ? "active-tool" : ""} onClick={()=>setEraseMode(v=>!v)}>{eraseMode ? "✓ 橡皮擦中" : "橡皮擦"}</button>}</div><div className="tool-group"><button onClick={()=>download({image:canvasRef.current?.toDataURL("image/png") ?? ""} as RecordItem)}>下載 PNG</button></div></div>
-          <div className="canvas-wrap" ref={wrapRef}><canvas ref={canvasRef} width={960} height={720} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e=>e.preventDefault()} /></div>
-          <div className="canvas-bottom"><div className="swatches">{COLORS.filter(c=>unlocked.includes(c.value)).map(c=><button key={c.value} aria-label={c.name} title={c.name} className={`swatch ${color===c.value?"selected":""}`} style={{background:c.value}} onClick={()=>setColor(c.value)}/>)}</div><button className="text-button" onClick={()=>setScreen("shop")}>＋ 解鎖更多顏色</button></div>
-        </div>
-        <div className="game-footer"><button className="extend-button" onClick={buyTime} disabled={extended}>＋60 秒　20 Coins {extended ? "（已使用）" : ""}</button><PixelButton onClick={()=>finishRound(true)} disabled={!revealed[2]}>完成作品 →</PixelButton></div>
-        <p className="tiny-note centered">三個詞全部公布後才能完成作品。時間到會自動結算。</p>
-      </section>}
-
-      {screen === "shop" && <section className="content-panel panel"><p className="eyebrow">ITEM SHOP</p><h2>像素商店</h2><p className="subcopy">目前持有 ◆ {coins} Coins</p>
-        <div className="shop-item"><div><b>⏱ 延長時間 +60 秒</b><small>遊戲中購買，每回合限購一次</small></div><button onClick={buyTime}>20 Coins</button></div>
-        <div className="shop-item"><div><b>▱ 橡皮擦</b><small>永久解鎖，遊戲中切換橡皮擦工具</small></div><button onClick={buyEraser} disabled={eraser}>{eraser?"已解鎖":"10 Coins"}</button></div>
-        <h3>顏料收藏　<small>每色 5 Coins</small></h3><div className="shop-colors">{COLORS.map(c=><button key={c.value} className={`shop-color ${unlocked.includes(c.value)?"owned":""}`} onClick={()=>buyColor(c.value)}><i style={{background:c.value}}/><span>{c.name}</span><small>{unlocked.includes(c.value)?"已解鎖":"5 Coins"}</small></button>)}</div>
-        <PixelButton secondary onClick={()=>setScreen("home")}>返回首頁</PixelButton>
-      </section>}
-
-      {screen === "gallery" && <section className="content-panel panel"><p className="eyebrow">YOUR PIXEL GALLERY</p><h2>我的作品集</h2>{records.length===0?<p className="empty-state">還沒有作品。開始第一場挑戰吧！</p>:<div className="gallery-grid">{records.map(r=><button className="gallery-card" key={r.id} onClick={()=>{setResult(r);setScreen("result");}}><img src={r.image} alt="玩家繪畫作品"/><b>{r.words.noun}・{r.words.adj}・{r.words.verb}</b><small>獲得 {r.earned} Coins</small></button>)}</div>}<PixelButton secondary onClick={()=>setScreen("home")}>返回首頁</PixelButton></section>}
-
-      {screen === "result" && result && <section className="content-panel panel result-panel"><p className="eyebrow">ROUND COMPLETE</p><h2>作品完成！</h2><img className="result-image" src={result.image} alt="本回合作品"/><div className="result-words"><span>{result.words.noun}</span><b>＋</b><span>{result.words.adj}</span><b>＋</b><span>{result.words.verb}</span></div><div className="reward">＋{result.earned} <small>COINS</small></div><p className="subcopy">本回合繪畫時間：{formatTime(result.secondsUsed)}</p><div className="result-actions"><PixelButton onClick={()=>download(result)}>下載 PNG</PixelButton><PixelButton secondary onClick={()=>setScreen("gallery")}>作品集</PixelButton><PixelButton secondary onClick={startRound}>再玩一次</PixelButton></div><button className="text-button" onClick={()=>setScreen("home")}>回到首頁</button></section>}
-
-      {toast && <div className="toast">{toast}</div>}
-      <footer className="footer">DRAW 3 WORDS <span>✦</span> DRAW YOUR IMPOSSIBLE IDEA</footer>
-    </main>
-  );
+};const COLORS=[{name:"黑色",value:"#171717"},{name:"紅色",value:"#e53935"},{name:"橘色",value:"#fb8c00"},{name:"黃色",value:"#fdd835"},{name:"綠色",value:"#43a047"},{name:"青色",value:"#00acc1"},{name:"藍色",value:"#1e88e5"},{name:"紫色",value:"#8e24aa"},{name:"粉紅",value:"#ec407a"},{name:"棕色",value:"#795548"},{name:"灰色",value:"#757575"},{name:"薄荷",value:"#80cbc4"}];
+const STORE_KEY="draw3words_v1"; const BRUSHES=[{size:3,label:"細線",cost:10},{size:8,label:"標準",cost:10},{size:14,label:"粗線",cost:15},{size:22,label:"厚塗",cost:20},{size:28,label:"超粗",cost:25}];
+const pick=<T,>(a:T[])=>a[Math.floor(Math.random()*a.length)]; const newWords=():WordSet=>({noun:pick(WORDS.noun),adj:pick(WORDS.adj),verb:pick(WORDS.verb)});
+function Button({children,onClick,secondary=false,disabled=false}:{children:React.ReactNode;onClick:()=>void;secondary?:boolean;disabled?:boolean}){return <button className={`retro-button ${secondary?"secondary":""}`} onClick={onClick} disabled={disabled}>{children}</button>}
+export default function Home(){
+ const canvasRef=useRef<HTMLCanvasElement>(null), drawing=useRef(false),last=useRef<{x:number;y:number}|null>(null),undoStack=useRef<string[]>([]),redoStack=useRef<string[]>([]),finishing=useRef(false);
+ const [screen,setScreen]=useState<"home"|"game"|"gallery"|"result">("home"),[coins,setCoins]=useState(10),[unlocked,setUnlocked]=useState<string[]>(["#171717"]),[eraser,setEraser]=useState(false),[unlockedBrushes,setUnlockedBrushes]=useState<number[]>([3]),[brush,setBrush]=useState(3),[color,setColor]=useState("#171717"),[eraseMode,setEraseMode]=useState(false);
+ const [words,setWords]=useState<WordSet>({noun:"",adj:"",verb:""}),[deadline,setDeadline]=useState(0),[startedAt,setStartedAt]=useState(0),[now,setNow]=useState(Date.now()),[extended,setExtended]=useState(false),[skipped,setSkipped]=useState<string[]>([]),[records,setRecords]=useState<RecordItem[]>([]),[result,setResult]=useState<RecordItem|null>(null),[toast,setToast]=useState(""),[playerName,setPlayerName]=useState("匿名畫家"),[hydrated,setHydrated]=useState(false),[restoreImage,setRestoreImage]=useState("");
+ useEffect(()=>{try{const raw=localStorage.getItem(STORE_KEY);if(raw){const d=JSON.parse(raw);setCoins(typeof d.coins==="number"?d.coins:10);setUnlocked(d.unlocked??["#171717"]);setEraser(d.eraser??false);setRecords(d.records??[]);setPlayerName(d.playerName??"匿名畫家");setUnlockedBrushes(d.unlockedBrushes??[3]);setBrush(d.brush??3);if(d.active&&d.active.deadline>Date.now()){setWords(d.active.words);setDeadline(d.active.deadline);setStartedAt(d.active.startedAt);setExtended(d.active.extended??false);setSkipped(d.active.skipped??[]);setRestoreImage(d.active.image??"");setScreen("game");}}}catch{}setHydrated(true)},[]);
+ useEffect(()=>{if(!restoreImage||screen!=="game")return;const c=canvasRef.current,ctx=c?.getContext("2d");if(!c||!ctx)return;const im=new Image();im.onload=()=>{ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height)};im.src=restoreImage;setRestoreImage("")},[restoreImage,screen]);
+ useEffect(()=>{if(!hydrated)return;const saved:any={coins,unlocked,eraser,unlockedBrushes,brush,records,playerName};if(screen==="game"&&startedAt&&deadline)saved.active={words,startedAt,deadline,extended,skipped,image:canvasRef.current?.toDataURL("image/png")};localStorage.setItem(STORE_KEY,JSON.stringify(saved))},[coins,unlocked,eraser,unlockedBrushes,brush,records,playerName,screen,words,startedAt,deadline,extended,skipped,hydrated]);
+ useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),250);return()=>clearInterval(id)},[]);
+ useEffect(()=>{if(screen!=="game"||!startedAt||!deadline||!hydrated)return;const id=setInterval(()=>{try{const d=JSON.parse(localStorage.getItem(STORE_KEY)||"{}");d.active={words,startedAt,deadline,extended,skipped,image:canvasRef.current?.toDataURL("image/png")??""};localStorage.setItem(STORE_KEY,JSON.stringify(d))}catch{}},2000);return()=>clearInterval(id)},[screen,startedAt,deadline,words,extended,skipped,hydrated]);
+ useEffect(()=>{if(!toast)return;const id=setTimeout(()=>setToast(""),2200);return()=>clearTimeout(id)},[toast]);
+ const remaining=Math.max(0,Math.ceil((deadline-now)/1000)),elapsed=startedAt?Math.max(0,Math.floor((now-startedAt)/1000)):0,phaseOpen=(key:string,at:number)=>elapsed>=180?false:key==="noun"?true:key==="adj"?(elapsed>=60||skipped.includes("noun")):(elapsed>=120||skipped.includes("adj")||skipped.includes("noun")&&skipped.includes("adj")),freePhase=elapsed>=180||["noun","adj","verb"].every(x=>skipped.includes(x)),formatTime=(s:number)=>`${Math.floor(s/60).toString().padStart(2,"0")}:${(s%60).toString().padStart(2,"0")}`;
+ const saveCanvas=()=>{const c=canvasRef.current;if(!c)return;undoStack.current.push(c.toDataURL());if(undoStack.current.length>30)undoStack.current.shift();redoStack.current=[]};
+ const startRound=()=>{finishing.current=false;const w=newWords(),start=Date.now();setWords(w);setStartedAt(start);setDeadline(start+240000);setExtended(false);setSkipped([]);setEraseMode(false);undoStack.current=[];redoStack.current=[];setScreen("game");requestAnimationFrame(()=>{const c=canvasRef.current,ctx=c?.getContext("2d");if(c&&ctx){ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height)}});localStorage.setItem(STORE_KEY,JSON.stringify({coins,unlocked,eraser,unlockedBrushes,brush,records,playerName,active:{words:w,startedAt:start,deadline:start+240000,extended:false,skipped:[]}}))};
+ const finishRound=(status:"完成"|"時間到"|"跳過")=>{if(finishing.current||screen!=="game")return;finishing.current=true;const image=canvasRef.current?.toDataURL("image/png")??"",left=Math.max(0,Math.ceil((deadline-Date.now())/1000)),earned=status==="時間到"?10:left>=30?20:left>=10?15:10;const item:RecordItem={id:`${Date.now()}-${Math.random().toString(36).slice(2,7)}`,words,image,earned,secondsUsed:Math.max(0,Math.floor((Date.now()-startedAt)/1000)),createdAt:Date.now(),status};const next=[item,...records];setCoins(v=>v+earned);setRecords(next);setResult(item);setScreen("result");localStorage.setItem(STORE_KEY,JSON.stringify({coins:coins+earned,unlocked,eraser,unlockedBrushes,brush,records:next,playerName}))};
+ const skipPhase=(key:string)=>{setSkipped(v=>v.includes(key)?v:[...v,key]);setToast("已跳過此階段，計時與畫布保持不變。")};
+ useEffect(()=>{if(screen==="game"&&deadline&&now>=deadline)finishRound("時間到")},[now,screen,deadline]);
+ const buyTime=()=>{if(screen!=="game"){setToast("請先開始挑戰。");return}if(extended){setToast("本回合已使用延長時間。");return}if(coins<20){setToast("小畫家點數不足！");return}setCoins(v=>v-20);setDeadline(v=>v+30000);setExtended(true);setToast("已延長 30 秒！提示時間不變。")};
+ const buyColor=(v:string)=>{if(unlocked.includes(v)){setColor(v);return}if(coins<5){setToast("小畫家點數不足！");return}setCoins(x=>x-5);setUnlocked(x=>[...x,v]);setColor(v);setToast("顏料永久解鎖！")};
+ const buyEraser=()=>{if(eraser)return;if(coins<10){setToast("小畫家點數不足！");return}setCoins(v=>v-10);setEraser(true);setEraseMode(true);setToast("橡皮擦永久解鎖！")};
+ const buyBrush=(size:number,cost:number)=>{if(unlockedBrushes.includes(size)){setBrush(size);return}if(coins<cost){setToast("小畫家點數不足！");return}setCoins(v=>v-cost);setUnlockedBrushes(v=>[...v,size]);setBrush(size);setToast("筆刷粗細永久解鎖！")};
+ const point=(e:React.PointerEvent<HTMLCanvasElement>)=>{const r=e.currentTarget.getBoundingClientRect();return{x:(e.clientX-r.left)*e.currentTarget.width/r.width,y:(e.clientY-r.top)*e.currentTarget.height/r.height}};
+ const down=(e:React.PointerEvent<HTMLCanvasElement>)=>{e.currentTarget.setPointerCapture(e.pointerId);saveCanvas();drawing.current=true;last.current=point(e)};
+ const move=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(!drawing.current||!last.current)return;const c=canvasRef.current,ctx=c?.getContext("2d");if(!c||!ctx)return;const p=point(e);ctx.beginPath();ctx.moveTo(last.current.x,last.current.y);ctx.lineTo(p.x,p.y);ctx.lineCap="round";ctx.lineJoin="round";ctx.lineWidth=brush;ctx.strokeStyle=eraseMode&&eraser?"#fff":color;ctx.stroke();last.current=p};const up=()=>{drawing.current=false;last.current=null};
+ const restore=(stack:string[],other:string[])=>{const c=canvasRef.current,ctx=c?.getContext("2d");if(!c||!ctx||!stack.length)return;other.push(c.toDataURL());const im=new Image();im.onload=()=>{ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(im,0,0)};im.src=stack.pop()!};
+ const download=(item:RecordItem|null)=>{if(!item?.image)return;const a=document.createElement("a");a.href=item.image;a.download="draw-3-words.png";a.click()};
+ const shop=<aside className="shop-dock"><div className="dock-heading"><div><span className="eyebrow">SUPPLY STATION</span><h3>補給／商城</h3></div><span className="balance">✦ {coins} 點</span></div><div className="shop-section"><h4>延長時間</h4><div className="shop-line"><span>＋30 秒 <small>每回合限購一次</small></span><button onClick={buyTime} disabled={extended||coins<20}>{extended?"已使用":"20 點"}</button></div></div><div className="shop-section"><h4>顏料收藏 <small>每色 5 點</small></h4><div className="shop-colors">{COLORS.map(c=><button key={c.value} title={c.name} className={`shop-color ${unlocked.includes(c.value)?"owned":""}`} onClick={()=>buyColor(c.value)}><i style={{background:c.value}}/><span>{c.name}</span><small>{unlocked.includes(c.value)?"已擁有":"5 點"}</small></button>)}</div></div><div className="shop-section"><h4>筆刷粗細</h4><div className="brush-shop">{BRUSHES.map(b=><button key={b.size} className={brush===b.size?"chosen":""} onClick={()=>buyBrush(b.size,b.cost)}><i style={{height:Math.max(3,b.size/2)}}/><b>{b.label}</b><small>{unlockedBrushes.includes(b.size)?"已解鎖":`${b.cost} 點`}</small></button>)}</div></div><div className="shop-line"><span>橡皮擦 <small>永久解鎖</small></span><button onClick={buyEraser} disabled={eraser||coins<10}>{eraser?"已解鎖":"10 點"}</button></div></aside>;
+ return <main className="page-shell"><div className="scanlines"/><header className="topbar"><button className="brand" onClick={()=>setScreen("home")}><span className="brand-icon">D3</span><span>DRAW 3 WORDS <small>· THE ART OF TOMORROW</small></span></button><div className="top-actions"><span className="coin-pill">✦ {coins} 小畫家點數</span><button onClick={()=>setScreen("gallery")}>作品檔案</button></div></header>
+ {screen==="home"&&<section className="hero panel"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><span className="hero-stamp">NO. 003<br/>ART LAB</span><p className="eyebrow">WELCOME TO THE FUTURE · EST. 1978</p><h1>三詞繪畫<br/><span>太空計畫</span></h1><p className="hero-copy">抽取三個意想不到的詞，啟動你的想像力。<br/>四分鐘，完成一件來自未來的作品。</p><div className="rule-strip"><span>01 名詞</span><b>✦</b><span>02 形容詞</span><b>✦</b><span>03 動詞</span></div><Button onClick={startRound}>▶ 啟動繪畫程序</Button><div className="home-links"><button onClick={()=>setScreen("gallery")}>作品檔案 ↗</button></div><p className="tiny-note">4 MINUTE DRAWING MISSION · COLLECT YOUR ARTIST POINTS</p></section>}
+ {screen==="game"&&<section className="game-layout"><div className="game-heading"><div><p className="eyebrow">LIVE DRAWING SESSION / 00{Math.max(1,Math.ceil(elapsed/60))}</p><h2>創作控制中心</h2></div><div className={`timer ${remaining<=30?"urgent":""}`}>{formatTime(remaining)}</div></div><div className="game-workspace"><div className="drawing-column"><div className="word-row">{([{key:"noun",label:"01 / 名詞",value:words.noun,at:0},{key:"adj",label:"02 / 形容詞",value:words.adj,at:60},{key:"verb",label:"03 / 動詞",value:words.verb,at:120}] as const).map(w=><div className={`word-card ${phaseOpen(w.key,w.at)?"revealed":""}`} key={w.key}><small>{w.label}</small><strong>{elapsed>=180?"提示已收回":skipped.includes(w.key)?"已跳過":phaseOpen(w.key,w.at)?w.value:"？？？"}</strong><button onClick={()=>skipPhase(w.key)} disabled={skipped.includes(w.key)||!phaseOpen(w.key,w.at)}>跳過階段 ↗</button></div>)}</div><div className="canvas-panel"><div className="canvas-toolbar"><div className="tool-group"><span className="tool-label">工具</span><button onClick={()=>restore(undoStack.current,redoStack.current)}>↶ 復原</button><button onClick={()=>restore(redoStack.current,undoStack.current)}>↷ 重做</button>{eraser&&<button className={eraseMode?"active-tool":""} onClick={()=>setEraseMode(v=>!v)}>{eraseMode?"橡皮擦中":"橡皮擦"}</button>}</div><button onClick={()=>download({image:canvasRef.current?.toDataURL("image/png")??""} as RecordItem)}>下載 PNG ↓</button></div><div className="canvas-wrap"><canvas ref={canvasRef} width={960} height={720} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={e=>e.preventDefault()}/></div><div className="canvas-bottom"><div className="swatches">{COLORS.filter(c=>unlocked.includes(c.value)).map(c=><button key={c.value} aria-label={c.name} title={c.name} className={`swatch ${color===c.value?"selected":""}`} style={{background:c.value}} onClick={()=>{setColor(c.value);setEraseMode(false)}}/>)}</div><span className="brush-current">筆觸 {brush}px</span></div></div><div className="game-footer"><button className="extend-button" onClick={buyTime} disabled={extended||coins<20}>＋30 秒・20 點 {extended?"（已使用）":""}</button><Button onClick={()=>finishRound("完成")} disabled={!freePhase}>完成作品 →</Button><button className="skip-round" onClick={()=>finishRound("跳過")}>跳過整場並結算</button></div><p className="tiny-note centered">三個提示依序揭露；最後一分鐘提示消失。可在右側商城邊畫邊購買。</p></div>{shop}</div></section>}
+ {screen==="gallery"&&<section className="content-panel panel"><p className="eyebrow">PERSONAL ART ARCHIVE</p><h2>我的作品檔案</h2>{records.length===0?<p className="empty-state">尚無作品紀錄。啟動你的第一場繪畫任務吧！</p>:<div className="gallery-grid">{records.map(r=><button className="gallery-card" key={r.id} onClick={()=>{setResult(r);setScreen("result")}}><img src={r.image} alt="玩家作品"/><b>{r.words.noun}・{r.words.adj}・{r.words.verb}</b><small>{r.status??"完成"}　／　獲得 {r.earned} 點</small></button>)}</div>}<Button secondary onClick={()=>setScreen("home")}>返回基地</Button></section>}
+ {screen==="result"&&result&&<section className="content-panel panel result-panel"><p className="eyebrow">MISSION REPORT / ARCHIVE SAVED</p><h2>{result.status==="跳過"?"任務已跳過":result.status==="時間到"?"時間到！":"作品完成！"}</h2><img className="result-image" src={result.image} alt="本回合作品"/><div className="result-words"><span>{result.words.noun}</span><b>✦</b><span>{result.words.adj}</span><b>✦</b><span>{result.words.verb}</span></div><div className="reward">＋{result.earned}<small> 小畫家點數</small></div><p className="subcopy">繪畫時間：{formatTime(result.secondsUsed)}　·　狀態：{result.status??"完成"}</p><div className="result-actions"><Button onClick={()=>download(result)}>下載 PNG</Button><Button secondary onClick={()=>setScreen("gallery")}>作品檔案</Button><Button secondary onClick={startRound}>再玩一次</Button></div><button className="text-button" onClick={()=>setScreen("home")}>返回基地</button></section>}
+ {toast&&<div className="toast">{toast}</div>}<footer className="footer">DRAW 3 WORDS <span>✦</span> IMAGINE THE IMPOSSIBLE · 1978</footer></main>
 }
